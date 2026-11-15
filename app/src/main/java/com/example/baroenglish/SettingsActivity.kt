@@ -10,6 +10,8 @@ class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
+        applySystemBarInsets()
+        findViewById<View>(R.id.openAudioButton).setOnClickListener { startActivity(android.content.Intent(this, AudioPlayerActivity::class.java)) }
 
         findViewById<View>(R.id.settingsBackButton).setOnClickListener {
             finish()

@@ -31,13 +31,13 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        applySystemBarInsets()
         web = findViewById(R.id.homeWebView)
         web.setBackgroundColor(getColor(R.color.baro_background))
         error = findViewById(R.id.homeError)
         progress = findViewById(R.id.homeProgress)
         setupLessons()
         setupSettings()
-        EnglishStartRepository.refresh(this) {}
         listOf(R.id.tabHome, R.id.tabLessons, R.id.tabSettings).forEachIndexed { index, id ->
             findViewById<View>(id).setOnClickListener { selectTab(index) }
         }
@@ -73,16 +73,29 @@ class MainActivity : AppCompatActivity() {
                         val videoId = uri.getQueryParameter("videoId").orEmpty()
                         val status = if (uri.path == "/__playlist/remove") LessonRepository.removeLesson(this@MainActivity, videoId)
                             else LessonRepository.addLesson(this@MainActivity, uri.getQueryParameter("title").orEmpty(), videoId)
-                        if (status == "added" || status == "exists") EnglishStartRepository.refresh(this@MainActivity, setOf(videoId)) {}
                         if (status == "added" || status == "removed") findViewById<RecyclerView>(R.id.lessonRecyclerView).adapter?.notifyDataSetChanged()
                         val result = org.json.JSONObject().put("videoId", videoId).put("status", status)
                         web.evaluateJavascript("window.dispatchEvent(new CustomEvent('baro-playlist-result',{detail:$result}));", null)
                     }
                     return true
                 }
+                if (uri.scheme == "https" && uri.host == Uri.parse(homeUrl).host && uri.port == -1 && uri.path == "/__audio/play") {
+                    val source = view.url?.let { Uri.parse(it) }
+                    if (request.hasGesture() && source?.scheme == "https" && source.host == uri.host && source.port == -1) {
+                        openAudio(uri.getQueryParameter("videoId").orEmpty())
+                    }
+                    return true
+                }
                 if (uri.scheme == "https" && uri.host == Uri.parse(homeUrl).host && uri.port == -1) return false
                 openExternal(uri)
                 return true
+            }
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val host = request.url.host.orEmpty()
+                if (host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")) {
+                    return WebResourceResponse("text/html", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                }
+                return super.shouldInterceptRequest(view, request)
             }
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 loadFailed = false
@@ -140,13 +153,13 @@ class MainActivity : AppCompatActivity() {
         val uri = web.url?.let { Uri.parse(it) } ?: return
         if (uri.scheme != "https" || uri.host != Uri.parse(homeUrl).host || uri.port != -1) return
         val ids = org.json.JSONArray(LessonRepository.videoIds())
-        web.evaluateJavascript("window.BaroPlaylistAvailable=true;window.BaroPlaylistVersion=2;window.BaroPlaylistIds=$ids;window.dispatchEvent(new CustomEvent('baro-playlist-state',{detail:$ids}));", null)
+        web.evaluateJavascript("window.BaroAudioAvailable=true;window.BaroPlaylistAvailable=true;window.BaroPlaylistVersion=2;window.BaroPlaylistIds=$ids;window.dispatchEvent(new CustomEvent('baro-playlist-state',{detail:$ids}));", null)
     }
 
     private fun setupLessons() {
         LessonRepository.loadCachedLessons(this)
         val lessonAdapter = LessonAdapter(LessonRepository.lessons) { position ->
-            startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_INDEX, position))
+            openAudio(LessonRepository.videoIds()[position])
         }
         findViewById<RecyclerView>(R.id.lessonRecyclerView).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
@@ -157,6 +170,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSettings() {
+        findViewById<View>(R.id.openAudioButton).setOnClickListener { startActivity(android.content.Intent(this, AudioPlayerActivity::class.java)) }
         findViewById<View>(R.id.settingsBackButton).visibility = View.GONE
         findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.englishOnlySwitch).apply {
             isChecked = PlaybackSettings.isEnglishOnly(this@MainActivity)
@@ -199,7 +213,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showError() { homeRefresh.isRefreshing = false; loadFailed = true; error.visibility = View.VISIBLE; progress.visibility = View.GONE }
+    private fun openAudio(id: String) {
+        if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return
+        startActivity(Intent(this, AudioPlayerActivity::class.java).putExtra(AudioPlayerActivity.EXTRA_VIDEO_ID, id))
+    }
     private fun openExternal(uri: Uri) {
+        val host = uri.host.orEmpty()
+        if (host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")) {
+            val id = uri.getQueryParameter("v") ?: uri.pathSegments.lastOrNull().orEmpty()
+            openAudio(id)
+            return
+        }
         if (uri.scheme !in listOf("https", "http")) return
         try { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
         catch (_: ActivityNotFoundException) { Toast.makeText(this, R.string.no_app_for_link, Toast.LENGTH_SHORT).show() }
@@ -218,7 +242,7 @@ class MainActivity : AppCompatActivity() {
             PlaybackMode.REPEAT_ALL -> R.id.repeatAllButton
             PlaybackMode.PLAY_ONCE -> R.id.playOnceButton
         })
-        if (::web.isInitialized && selectedTab == 0) web.onResume()
+        if (::web.isInitialized && selectedTab == 0) { web.onResume() }
     }
 
     override fun onDestroy() { web.destroy(); super.onDestroy() }
